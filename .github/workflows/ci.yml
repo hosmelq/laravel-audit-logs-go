@@ -1,0 +1,88 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  MISE_VERSION: '2026.12.2'
+
+jobs:
+  tests:
+    name: Test and Audit
+
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        env:
+          MARIADB_DATABASE: audit
+          MARIADB_ROOT_PASSWORD: test
+        image: mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 30
+        ports: ["3307:3306"]
+      mysql:
+        env:
+          MYSQL_DATABASE: audit
+          MYSQL_ROOT_PASSWORD: test
+        image: mysql:8@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest" --health-interval 5s --health-timeout 5s --health-retries 30
+        ports: ["3306:3306"]
+      postgres:
+        env:
+          POSTGRES_DB: audit
+          POSTGRES_PASSWORD: test
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        options: --health-cmd "pg_isready -U postgres -d audit" --health-interval 5s --health-timeout 5s --health-retries 30
+        ports: ["5432:5432"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go golangci-lint go:golang.org/x/vuln/cmd/govulncheck
+          version: ${{ env.MISE_VERSION }}
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint
+        run: golangci-lint run ./...
+
+      - name: Test with SQLite
+        run: go test -race -count=1 ./...
+
+      - name: Test with PostgreSQL
+        run: go test -race -count=1 ./...
+        env:
+          DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/audit
+
+      - name: Test with MySQL
+        run: go test -race -count=1 ./...
+        env:
+          DATABASE_URL: mysql://root:test@127.0.0.1:3306/audit
+
+      - name: Test with MariaDB
+        run: go test -race -count=1 ./...
+        env:
+          DATABASE_URL: mariadb://root:test@127.0.0.1:3307/audit
+
+      - name: Check vulnerabilities
+        run: govulncheck ./...

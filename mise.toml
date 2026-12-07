@@ -1,0 +1,4 @@
+[tools]
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+go = "1.27.4"
+golangci-lint = "2.15.0"
